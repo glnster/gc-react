@@ -23,6 +23,8 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+thoughts/
+agent-ledger/
 
 # Environment variables
 .env
