@@ -9,24 +9,30 @@ The production build uses a multi-stage Docker build process:
 
 ## SSL/HTTPS Configuration
 
-The production container supports SSL/HTTPS with nginx as a reverse proxy.
+HTTPS is **opt-in**. By default the production container serves plain HTTP on port 80 and needs no certificates, volumes or extra configuration. At startup the entrypoint picks a mode and logs one line saying which:
+
+- **HTTPS**: when `SSL_ENABLED` is not `false` **and** both the certificate and the key exist at `SSL_CERT_PATH` / `SSL_KEY_PATH`. Port 443 serves the app and port 80 redirects to HTTPS (except `/healthz`).
+- **HTTP only**: otherwise.
+
+The nginx config lives in `nginx/`: `http.conf`, `https.conf` and the shared `site.conf`. The entrypoint installs one of the first two and runs `nginx -t` before starting.
 
 ### Setting Up SSL Certificates
 
 1. **Obtain SSL certificates** (Let's Encrypt, custom CA, or self-signed for testing)
 
-2. **Place certificates in a directory:**
+2. **Place certificates in `./ssl`** (git-ignored):
    ```bash
    mkdir -p ssl
    cp your-cert.pem ssl/cert.pem
    cp your-key.pem ssl/key.pem
    ```
 
-3. **Update docker-compose.prod.yml** to mount your certificate directory:
-   ```yaml
-   volumes:
-     - ./ssl:/etc/nginx/ssl:ro
+3. **Start production.** `docker-compose.prod.yml` already mounts `./ssl` read-only at `/etc/nginx/ssl`. Set `SSL_DIR` in `.env.production` to use another folder.
+   ```bash
+   ./dock prod
    ```
+
+To run plain `docker`, mount the certificates yourself (see Manual Deployment below). Set `SSL_ENABLED=false` to force HTTP only even when certificates are present.
 
 ### Let's Encrypt Certificates
 
@@ -46,15 +52,16 @@ sudo cp /etc/letsencrypt/live/yourdomain.com/privkey.pem ssl/key.pem
 
 ### Environment Variables
 
-Production environment variables in `.env.production`:
+Production variables are optional. Copy `.env.production.example` to `.env.production` (git-ignored) to set them:
 
 - `NODE_ENV`: `production`
-- `HTTP_PORT`: HTTP port (default: 80)
-- `HTTPS_PORT`: HTTPS port (default: 443)
-- `SSL_ENABLED`: Enable SSL (default: `true`)
-- `SSL_CERT_PATH`: Path to SSL certificate (default: `/etc/nginx/ssl/cert.pem`)
-- `SSL_KEY_PATH`: Path to SSL key (default: `/etc/nginx/ssl/key.pem`)
-- `VITE_API_URL`: Production API URL
+- `HTTP_PORT`: host port for HTTP (default: 80)
+- `HTTPS_PORT`: host port for HTTPS (default: 443)
+- `SSL_ENABLED`: set `false` to force HTTP only (default: unset, meaning HTTPS if certificates exist)
+- `SSL_DIR`: host folder holding `cert.pem` and `key.pem` (default: `./ssl`)
+- `SSL_CERT_PATH`: certificate path inside the container (default: `/etc/nginx/ssl/cert.pem`)
+- `SSL_KEY_PATH`: key path inside the container (default: `/etc/nginx/ssl/key.pem`)
+- `VITE_API_URL`: production API URL (baked into the bundle at build time)
 
 ## Deploying to Production
 
@@ -65,34 +72,41 @@ Production environment variables in `.env.production`:
    ./dock prod
    ```
 
-2. **Or use docker-compose directly:**
+2. **Or use Docker Compose directly:**
    ```bash
-   docker-compose -f docker-compose.prod.yml up --build -d
+   docker compose -f docker-compose.prod.yml up --build -d
    ```
 
 ### Manual Deployment
 
 1. **Build the production image:**
    ```bash
-   docker build -f Dockerfile.prod -t gc-scaffold-prod .
+   docker build -f Dockerfile.prod -t app-prod .
    ```
 
-2. **Run the container:**
+2. **Run it over HTTP** (no volumes needed):
+   ```bash
+   docker run -d -p 80:80 --name app-prod app-prod
+   curl -fsS localhost/healthz   # ok
+   ```
+
+3. **Or with HTTPS**, mounting certificates:
    ```bash
    docker run -d \
      -p 80:80 \
      -p 443:443 \
      -v $(pwd)/ssl:/etc/nginx/ssl:ro \
-     --name gc-scaffold-prod \
-     gc-scaffold-prod
+     --name app-prod \
+     app-prod
    ```
 
 ### Production Checklist
 
-- [ ] SSL certificates configured and mounted
-- [ ] Environment variables set in `.env.production`
-- [ ] Security headers verified in nginx.conf
-- [ ] HTTP to HTTPS redirect working
+- [ ] (If using HTTPS) certificates mounted and the startup log says HTTPS mode
+- [ ] Environment variables set in `.env.production` (optional)
+- [ ] Security headers verified in `nginx/site.conf`
+- [ ] `/healthz` returns `ok`
+- [ ] (If using HTTPS) HTTP to HTTPS redirect working
 - [ ] Static assets being served correctly
 - [ ] Container restart policy set (`unless-stopped`)
 - [ ] Logs being collected/monitored
@@ -100,9 +114,10 @@ Production environment variables in `.env.production`:
 
 ## Nginx Configuration
 
-The production nginx configuration (`nginx.conf`) includes:
+The production nginx configuration (`nginx/`) includes:
 
-- **HTTP to HTTPS redirect** (if SSL enabled)
+- **Health endpoint**: `GET /healthz` returns `200 ok` (used by the Compose healthcheck)
+- **HTTP to HTTPS redirect** (only in HTTPS mode)
 - **Security headers**:
   - Strict-Transport-Security
   - X-Frame-Options
@@ -146,7 +161,7 @@ View logs:
 
 Monitor resource usage:
 ```bash
-docker stats gc-scaffold-prod
+docker stats <container-name>   # or ./dock status
 ```
 
 ## Certificate Renewal
@@ -164,7 +179,7 @@ For Let's Encrypt certificates (90-day expiration):
    certbot renew
    cp /etc/letsencrypt/live/yourdomain.com/fullchain.pem /path/to/project/ssl/cert.pem
    cp /etc/letsencrypt/live/yourdomain.com/privkey.pem /path/to/project/ssl/key.pem
-   docker-compose -f docker-compose.prod.yml restart app-prod
+   docker compose -f docker-compose.prod.yml restart app-prod
    ```
 
 3. **Add to crontab:**
@@ -175,9 +190,8 @@ For Let's Encrypt certificates (90-day expiration):
 ## Troubleshooting
 
 **Container won't start:**
-- Check SSL certificate paths
-- Verify certificate file permissions
-- Check nginx logs: `./dock logs`
+- Check nginx logs: `./dock logs` (the first line says which mode it started in)
+- If you expected HTTPS but got HTTP, check that both certificate files exist and `SSL_ENABLED` is not `false`
 
 **SSL errors:**
 - Verify certificates are valid
@@ -185,7 +199,7 @@ For Let's Encrypt certificates (90-day expiration):
 - Ensure certificates are mounted correctly
 
 **404 errors on routes:**
-- Verify nginx.conf includes SPA routing (`try_files`)
+- Verify `nginx/site.conf` includes SPA routing (`try_files`)
 - Check that build output is correct
 
 **Performance issues:**

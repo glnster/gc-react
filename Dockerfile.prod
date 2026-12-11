@@ -1,5 +1,5 @@
 # Stage 1: Build
-FROM node:20-alpine AS builder
+FROM node:26-alpine AS builder
 
 WORKDIR /app
 
@@ -16,21 +16,19 @@ COPY . .
 RUN npm run build
 
 # Stage 2: Production with nginx
-FROM nginx:alpine
+FROM nginx:alpine AS prod
 
 # Copy built assets from builder
 COPY --from=builder /app/dist /usr/share/nginx/html
 
-# Copy nginx configuration
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+# nginx config fragments; the entrypoint picks HTTP-only or HTTPS at start
+COPY nginx/ /etc/nginx/gc/
 
 # Copy entrypoint script
 COPY docker-entrypoint.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
-# Expose ports
+# Port 80 first (HTTP, default); 443 only serves when certificates are mounted
 EXPOSE 80 443
 
-# Use entrypoint script
 ENTRYPOINT ["docker-entrypoint.sh"]
-

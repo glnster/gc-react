@@ -1,6 +1,6 @@
 # GC React Scaffold
 
-A Docker-based scaffold for React + Tailwind CSS applications with comprehensive development and production environments.
+A Docker-based scaffold for React + Tailwind CSS applications with comprehensive development and production environments. It runs standalone: clone it, run `./dock dev`, and it works. No other tooling is required.
 
 ## Features
 
@@ -11,14 +11,14 @@ A Docker-based scaffold for React + Tailwind CSS applications with comprehensive
 - 🧪 **Vitest**: Unit and component testing
 - 🎭 **Playwright**: End-to-end testing
 - 📚 **Storybook**: Component development and documentation
-- 🔒 **SSL/HTTPS**: SSL support with nginx
+- 🔒 **Optional HTTPS**: HTTP by default; HTTPS turns on when you mount certificates
 - 🛠️ **Helper Scripts**: Convenient `dock` command for common tasks
 
 ## Quick Start
 
 ### Prerequisites
 
-- Docker and Docker Compose installed
+- Docker with Compose v2 (`docker compose`; 2.24+ recommended)
 - Git
 
 ### Getting Started
@@ -28,6 +28,7 @@ A Docker-based scaffold for React + Tailwind CSS applications with comprehensive
    git clone <repository-url>
    cd gc-react
    ```
+   (A copy can live in any folder. Compose project and image names come from the folder name.)
 
 2. **Start development environment**
    ```bash
@@ -37,7 +38,7 @@ A Docker-based scaffold for React + Tailwind CSS applications with comprehensive
 3. **Open your browser**
    - Navigate to `http://localhost:5173`
 
-That's it! The development environment is running with hot module replacement.
+That's it! The development environment is running with hot module replacement. No `.env` files are needed; if `.env.development` is missing, `./dock dev` copies it from `.env.development.example` and warns.
 
 ## Available Commands
 
@@ -48,7 +49,7 @@ The `dock` helper script provides convenient commands:
 ```bash
 ./dock dev              # Start development with live reload (foreground)
 ./dock dev -d           # Start development in background
-./dock dev --clear-cache # Start development with cleared Docker cache
+./dock dev --clear-cache # Rebuild the dev image without cache, then start
 ./dock stop             # Stop all containers
 ./dock restart          # Restart development environment
 ./dock rebuild          # Rebuild all containers from scratch (no cache)
@@ -57,8 +58,7 @@ The `dock` helper script provides convenient commands:
 ### Production
 
 ```bash
-./dock prod             # Build and start production container
-./dock prod --clear-cache # Start production with cleared cache
+./dock prod             # Build and start production container (HTTP on port 80)
 ```
 
 ### Utilities
@@ -67,8 +67,7 @@ The `dock` helper script provides convenient commands:
 ./dock logs             # View container logs
 ./dock shell            # Open shell in running container
 ./dock status           # Show container status and resource usage
-./dock clean            # Clean up Docker resources for THIS PROJECT only
-./dock prune            # System-wide Docker prune (affects all projects)
+./dock clean            # Delete this project's dev containers, images and volumes (asks first)
 ```
 
 ### Help
@@ -97,12 +96,14 @@ gc-react/
 ├── stories/            # Storybook stories
 ├── tests/              # Test files
 │   └── e2e/           # End-to-end tests
+├── .env.*.example      # Environment variable templates (copy to .env.development / .env.production)
+├── .github/workflows/  # CI
 ├── docker-compose.yml  # Development configuration
 ├── docker-compose.prod.yml  # Production configuration
 ├── Dockerfile          # Development container
 ├── Dockerfile.prod     # Production container
 ├── dock                # Helper script
-└── nginx.conf          # Production nginx configuration
+└── nginx/              # Production nginx config (http.conf, https.conf, site.conf)
 ```
 
 ## Development
@@ -122,8 +123,8 @@ The development server runs on `http://localhost:5173` with:
 
 ```bash
 # Unit tests
-npm test                # Run unit tests in watch mode
-npm run test:run        # Run unit tests once
+npm test                # Run unit tests once
+npm run test:watch      # Run unit tests in watch mode
 npm run test:coverage   # Run unit tests with coverage
 
 # E2E tests
@@ -142,55 +143,53 @@ Access Storybook at `http://localhost:6006`
 
 ## Production Deployment
 
-### SSL/HTTPS Setup
+```bash
+./dock prod
+```
 
-1. **Obtain SSL certificates** (Let's Encrypt, custom CA, etc.)
+The production image serves the built app with nginx on **port 80 (HTTP)** with no certificates and no extra configuration. `curl localhost/healthz` returns `ok`.
 
-2. **Place certificates:**
-   ```bash
-   mkdir -p ssl
-   cp your-cert.pem ssl/cert.pem
-   cp your-key.pem ssl/key.pem
-   ```
+### HTTPS (opt-in)
 
-3. **Start production container:**
-   ```bash
-   ./dock prod
-   ```
+HTTPS is enabled only when `SSL_ENABLED` is not `false` **and** both certificate files exist. The container logs one line saying which mode it started in.
 
-The production container:
-- Serves on ports 80 (HTTP) and 443 (HTTPS)
-- Automatically redirects HTTP to HTTPS
-- Includes security headers
-- Optimized for performance
+1. Put your certificate and key in `./ssl` as `cert.pem` and `key.pem` (this folder is git-ignored and mounted read-only at `/etc/nginx/ssl`).
+2. Run `./dock prod`. Port 443 serves HTTPS and port 80 redirects to it (except `/healthz`).
+
+Use `SSL_ENABLED=false` in `.env.production` to force HTTP-only even if certificates are present. `SSL_DIR`, `SSL_CERT_PATH` and `SSL_KEY_PATH` change where the certificates are read from.
+
+The production container also includes security headers, gzip and long-lived asset caching.
 
 See [Deployment Guide](./docs/deployment.md) for detailed instructions.
 
 ## Environment Variables
 
-### Development
+Real env files (`.env.development`, `.env.production`) are git-ignored and optional. Copy the documented examples and edit:
 
-Configure in `.env.development`:
-
-```env
-NODE_ENV=development
-VITE_PORT=5173
-VITE_API_URL=http://localhost:3000
+```bash
+cp .env.development.example .env.development
+cp .env.production.example .env.production
 ```
 
-### Production
+| File | Variable | Purpose |
+|------|----------|---------|
+| `.env.development` | `HOST_PORT` | Host port for the dev server (default 5173). The container always listens on 5173. |
+| `.env.development` | `VITE_API_URL` | Backend API base URL |
+| `.env.production` | `HTTP_PORT` / `HTTPS_PORT` | Host ports (defaults 80 / 443) |
+| `.env.production` | `SSL_ENABLED` | Set `false` to force HTTP only |
+| `.env.production` | `SSL_DIR` | Host folder with `cert.pem` and `key.pem` (default `./ssl`) |
+| `.env.production` | `SSL_CERT_PATH` / `SSL_KEY_PATH` | Certificate paths inside the container |
+| `.env.production` | `VITE_API_URL` | Backend API base URL baked into the production bundle |
 
-Configure in `.env.production`:
+## Using gc-react as a skeleton
 
-```env
-NODE_ENV=production
-HTTP_PORT=80
-HTTPS_PORT=443
-SSL_ENABLED=true
-SSL_CERT_PATH=/etc/nginx/ssl/cert.pem
-SSL_KEY_PATH=/etc/nginx/ssl/key.pem
-VITE_API_URL=https://api.example.com
-```
+gc-react can be copied as the starting point of a new project by a workspace scaffold tool. The repo is tagged with the GitHub topic `mp-skeleton`. A tool that copies it reads this contract from the repo root:
+
+- **Dockerfiles**: either one `Dockerfile` with stages named `dev` and `prod`, or `Dockerfile` (dev) plus `Dockerfile.prod` (prod). gc-react uses the second layout.
+- **Container port**: the first `EXPOSE` in each file (dev: `5173`, prod: `80`).
+- **Dev mount**: `LABEL mp.dev-mount=/app` in the dev file tells the tool where to bind-mount the repo for live reload. Because the repo has a `package.json`, the tool adds an anonymous volume at `/app/node_modules`.
+
+For this to work, the container ports are fixed (they do not depend on environment variables), the prod image starts on port 80 with no certificates, and no container or project names are hard-coded. After copying, rename the `name` field in `package.json`.
 
 ## Documentation
 
@@ -256,14 +255,14 @@ export const ErrorState: Story = {
 
 ## Tech Stack
 
-- **Runtime**: Node.js 20 LTS
-- **Framework**: React 18
-- **Build Tool**: Vite 5
+- **Runtime**: Node.js 26 LTS
+- **Framework**: React 19
+- **Build Tool**: Vite 8
 - **Styling**: Tailwind CSS 3
 - **Language**: TypeScript 5
 - **Unit Testing**: Vitest + React Testing Library
 - **E2E Testing**: Playwright
-- **Component Development**: Storybook 7
+- **Component Development**: Storybook 11
 - **Production Server**: nginx (alpine)
 
 ## Scripts
@@ -271,8 +270,8 @@ export const ErrorState: Story = {
 - `npm run dev` - Start development server
 - `npm run build` - Build for production
 - `npm run preview` - Preview production build
-- `npm test` - Run unit tests in watch mode
-- `npm run test:run` - Run unit tests once
+- `npm test` - Run unit tests once
+- `npm run test:watch` - Run unit tests in watch mode
 - `npm run test:coverage` - Run unit tests with coverage
 - `npm run test:e2e` - Run E2E tests
 - `npm run storybook` - Start Storybook

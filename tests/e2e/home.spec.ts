@@ -15,13 +15,14 @@ test.describe('Home Page', () => {
     const featuresHeading = page.getByRole('heading', { name: /Features/i });
     await expect(featuresHeading).toBeVisible();
 
-    // Check for specific feature items
-    await expect(page.getByText(/Docker containers/i)).toBeVisible();
-    await expect(page.getByText(/Hot module replacement/i)).toBeVisible();
-    await expect(page.getByText(/Tailwind CSS for styling/i)).toBeVisible();
-    await expect(page.getByText(/TypeScript/i)).toBeVisible();
-    await expect(page.getByText(/Playwright/i)).toBeVisible();
-    await expect(page.getByText(/Storybook/i)).toBeVisible();
+    // Check for specific feature items (scoped to the list; the nav also mentions Storybook)
+    const features = page.getByRole('list').filter({ hasText: /Docker containers/i });
+    await expect(features.getByText(/Docker containers/i)).toBeVisible();
+    await expect(features.getByText(/Hot module replacement/i)).toBeVisible();
+    await expect(features.getByText(/Tailwind CSS for styling/i)).toBeVisible();
+    await expect(features.getByText(/TypeScript/i)).toBeVisible();
+    await expect(features.getByText(/Playwright/i)).toBeVisible();
+    await expect(features.getByText(/Storybook/i)).toBeVisible();
   });
 
   test('should be responsive', async ({ page }) => {

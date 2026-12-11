@@ -1,70 +1,107 @@
 #!/bin/bash
 
-# Docker helper script for GC React Scaffold
-# Usage: dock [command] [options]
+# Docker helper script
+# Usage: ./dock [command] [options]
 
 set -e
 
+# Work from the repo root so ./dock works from any folder
+ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$ROOT_DIR"
+
 COMPOSE_FILE="docker-compose.yml"
 COMPOSE_PROD_FILE="docker-compose.prod.yml"
-PROJECT_NAME="gc-react"
+DEV_ENV_FILE=".env.development"
+PROD_ENV_FILE=".env.production"
 DEV_SERVICE="app-dev"
 PROD_SERVICE="app-prod"
 
-# Colors for output
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-NC='\033[0m' # No Color
+# Compose project name from the folder name (lowercase, [a-z0-9_-] only)
+PROJECT_NAME="$(basename "$ROOT_DIR" | tr '[:upper:]' '[:lower:]' | sed -e 's/[^a-z0-9_-]/-/g' -e 's/^[^a-z0-9]*//')"
+PROJECT_NAME="${PROJECT_NAME:-app}"
 
-# Helper functions
-log_info() {
-    echo -e "${GREEN}✓${NC} $1"
+# Colors only on an interactive terminal, and not with NO_COLOR or TERM=dumb
+if [[ -t 1 && -z "${NO_COLOR:-}" && "${TERM:-}" != "dumb" ]]; then
+    RED=$'\033[0;31m'
+    GREEN=$'\033[0;32m'
+    YELLOW=$'\033[1;33m'
+    BLUE=$'\033[0;34m'
+    NC=$'\033[0m'
+else
+    RED='' GREEN='' YELLOW='' BLUE='' NC=''
+fi
+
+log_info()  { printf '%s✓%s %s\n' "$GREEN" "$NC" "$1"; }
+log_warn()  { printf '%s⚠%s %s\n' "$YELLOW" "$NC" "$1"; }
+log_error() { printf '%s✗%s %s\n' "$RED" "$NC" "$1" >&2; }
+log_step()  { printf '%s→%s %s\n' "$BLUE" "$NC" "$1"; }
+
+# Prefer Compose v2 ("docker compose"); fall back to docker-compose only if v2 is missing
+if docker compose version >/dev/null 2>&1; then
+    COMPOSE_CMD=(docker compose)
+elif command -v docker-compose >/dev/null 2>&1; then
+    COMPOSE_CMD=(docker-compose)
+else
+    log_error "Docker Compose not found. Install Docker with the compose plugin."
+    exit 1
+fi
+
+# compose <dev|prod> <args...>: run Compose for this project with the matching
+# files. The env file is also passed for ${VAR} interpolation (ports, SSL_DIR).
+compose() {
+    local mode=$1
+    shift
+    local file=$COMPOSE_FILE env_file=$DEV_ENV_FILE
+    if [[ "$mode" == "prod" ]]; then
+        file=$COMPOSE_PROD_FILE
+        env_file=$PROD_ENV_FILE
+    fi
+    local args=(-p "$PROJECT_NAME" -f "$file")
+    [[ -f "$env_file" ]] && args+=(--env-file "$env_file")
+    "${COMPOSE_CMD[@]}" "${args[@]}" "$@"
 }
 
-log_warn() {
-    echo -e "${YELLOW}⚠${NC} $1"
+# Create the real env file from its example when missing
+ensure_env_file() {
+    local env_file=$1
+    if [[ ! -f "$env_file" ]]; then
+        if [[ -f "$env_file.example" ]]; then
+            cp "$env_file.example" "$env_file"
+            log_warn "$env_file was missing; copied from $env_file.example"
+        else
+            log_warn "$env_file and $env_file.example are missing; continuing with defaults"
+        fi
+    fi
 }
 
-log_error() {
-    echo -e "${RED}✗${NC} $1"
-}
-
-log_step() {
-    echo -e "${BLUE}→${NC} $1"
-}
-
-# Stop containers
 stop_containers() {
     log_info "Stopping containers..."
-    docker-compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" down 2>/dev/null || true
-    docker-compose -p "$PROJECT_NAME" -f "$COMPOSE_PROD_FILE" down 2>/dev/null || true
+    compose dev down 2>/dev/null || true
+    compose prod down 2>/dev/null || true
 }
 
-# Check if container is running
+# is_running <dev|prod> <service>
 is_running() {
-    local service=$1
-    local compose_file=$2
-    docker-compose -p "$PROJECT_NAME" -f "$compose_file" ps "$service" | grep -q "Up" 2>/dev/null
+    compose "$1" ps --status running --services 2>/dev/null | grep -qx "$2"
 }
 
-# Main commands
 cmd_dev() {
     local clear_cache=false
     local detached=false
+    local arg
 
-    # Check for flags
     for arg in "$@"; do
         case "$arg" in
-            --clear-cache)
-                clear_cache=true
-                ;;
-            -d)
-                detached=true
+            --clear-cache) clear_cache=true ;;
+            -d) detached=true ;;
+            *)
+                log_error "Unknown option for dev: $arg"
+                exit 1
                 ;;
         esac
     done
+
+    ensure_env_file "$DEV_ENV_FILE"
 
     if [[ "$detached" == true ]]; then
         log_step "Starting development environment in background..."
@@ -72,49 +109,48 @@ cmd_dev() {
         log_step "Starting development environment with live reload..."
     fi
 
-    # Stop any running containers
     stop_containers
 
-    # Clear cache if requested
     if [[ "$clear_cache" == true ]]; then
-        log_step "Clearing Docker cache..."
-        docker system prune -f
+        log_step "Rebuilding the development image without cache..."
+        compose dev build --no-cache
     fi
 
-    # Build and start dev container
     if [[ "$detached" == true ]]; then
-        docker-compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" up --build -d
-        log_info "Container started in detached mode. Use 'dock logs' to view logs."
+        compose dev up --build -d
+        log_info "Container started in detached mode. Use './dock logs' to view logs."
     else
-        docker-compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" up --build
+        compose dev up --build
     fi
 }
 
 cmd_rebuild() {
+    ensure_env_file "$DEV_ENV_FILE"
     log_step "Rebuilding containers from scratch (no cache)..."
 
     stop_containers
 
     log_step "Removing old images..."
-    docker-compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" down --rmi local 2>/dev/null || true
-    docker-compose -p "$PROJECT_NAME" -f "$COMPOSE_PROD_FILE" down --rmi local 2>/dev/null || true
+    compose dev down --rmi local 2>/dev/null || true
+    compose prod down --rmi local 2>/dev/null || true
 
     log_step "Rebuilding development container..."
-    docker-compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" build --no-cache
+    compose dev build --no-cache
 
     log_step "Rebuilding production container..."
-    docker-compose -p "$PROJECT_NAME" -f "$COMPOSE_PROD_FILE" build --no-cache
+    compose prod build --no-cache
 
     log_info "Rebuild complete!"
 }
 
 cmd_restart() {
+    ensure_env_file "$DEV_ENV_FILE"
     log_step "Restarting development environment..."
 
     stop_containers
 
     log_step "Starting containers..."
-    docker-compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" up --build
+    compose dev up --build
 }
 
 cmd_stop() {
@@ -124,87 +160,35 @@ cmd_stop() {
 }
 
 cmd_prod() {
-    local clear_cache=false
-
-    # Check for --clear-cache flag
-    if [[ "$1" == "--clear-cache" ]]; then
-        clear_cache=true
+    if [[ $# -gt 0 ]]; then
+        log_error "Unknown option for prod: $1"
+        exit 1
     fi
+
+    ensure_env_file "$PROD_ENV_FILE"
 
     log_step "Starting production environment..."
     log_warn "Building production image (this may take a while)..."
 
     stop_containers
 
-    # Clear cache if requested
-    if [[ "$clear_cache" == true ]]; then
-        log_step "Clearing Docker cache..."
-        docker system prune -f
-    fi
-
     log_step "Building and starting production container..."
-    docker-compose -p "$PROJECT_NAME" -f "$COMPOSE_PROD_FILE" up --build
+    compose prod up --build
 }
 
+# Dev only: never touches the production containers, images or volumes
 cmd_clean() {
-    log_step "Cleaning up Docker resources for THIS PROJECT only..."
-    echo ""
-
-    # Count resources before cleanup
-    local containers_before=$(docker ps -a --filter "name=$PROJECT_NAME" -q 2>/dev/null | wc -l | tr -d ' ')
-    local images_before=$(docker images --filter "reference=*$PROJECT_NAME*" -q 2>/dev/null | wc -l | tr -d ' ')
-    local volumes_before=$(docker volume ls --filter "name=$PROJECT_NAME" -q 2>/dev/null | wc -l | tr -d ' ')
-
-    # Perform cleanup with output captured
-    log_step "Stopping and removing development environment..."
-    docker-compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" down --rmi local --volumes --remove-orphans 2>&1 | grep -E "(Removing|Stopping)" || true
-
-    log_step "Stopping and removing production environment..."
-    docker-compose -p "$PROJECT_NAME" -f "$COMPOSE_PROD_FILE" down --rmi local --volumes --remove-orphans 2>&1 | grep -E "(Removing|Stopping)" || true
-
-    # Count resources after cleanup
-    local containers_after=$(docker ps -a --filter "name=$PROJECT_NAME" -q 2>/dev/null | wc -l | tr -d ' ')
-    local images_after=$(docker images --filter "reference=*$PROJECT_NAME*" -q 2>/dev/null | wc -l | tr -d ' ')
-    local volumes_after=$(docker volume ls --filter "name=$PROJECT_NAME" -q 2>/dev/null | wc -l | tr -d ' ')
-
-    # Calculate what was removed
-    local containers_removed=$((containers_before - containers_after))
-    local images_removed=$((images_before - images_after))
-    local volumes_removed=$((volumes_before - volumes_after))
-
-    echo ""
-    log_info "Project cleanup complete!"
-    echo ""
-    echo "Cleanup Summary:"
-    echo "   Containers removed: $containers_removed"
-    echo "   Images removed: $images_removed"
-    echo "   Volumes removed: $volumes_removed"
-    echo ""
-}
-
-cmd_prune() {
-    echo ""
-    echo -e "${RED}SYSTEM-WIDE Docker Prune${NC}"
-    echo -e "${YELLOW}⚠  WARNING: This affects ALL Docker resources on your system, not just this project!${NC}"
-    echo ""
-    echo "This will remove:"
-    echo "   All stopped containers (from ANY project)"
-    echo "   All networks not used by at least one container"
-    echo "   All unused images (from ANY project)"
-    echo "   All unused volumes (from ANY project)"
-    echo "   All dangling build cache"
-    echo ""
-    echo -e "${BLUE}To clean only this project's resources, use: dock clean${NC}"
-    echo ""
-    read -p "Continue with system-wide prune? (y/N) " -n 1 -r
-    echo
-    if [[ $REPLY =~ ^[Yy]$ ]]; then
-        log_step "Pruning Docker system..."
-        docker system prune -a --volumes -f
-        log_info "System-wide prune complete! Disk space freed."
-    else
-        log_error "Prune cancelled."
+    log_warn "This deletes this project's local development containers, images and volumes."
+    local reply
+    read -r -p "Continue? [y/N] " reply
+    if [[ ! "$reply" =~ ^[Yy]$ ]]; then
+        log_error "Clean cancelled."
+        exit 1
     fi
+
+    log_step "Removing the development environment..."
+    compose dev down --rmi local --volumes
+    log_info "Development cleanup complete."
 }
 
 cmd_status() {
@@ -213,117 +197,108 @@ cmd_status() {
     echo ""
 
     echo "Development:"
-    if is_running "$DEV_SERVICE" "$COMPOSE_FILE"; then
-        echo -e "  Status: ${GREEN}Running${NC}"
-        docker-compose -p "$PROJECT_NAME" -f "$COMPOSE_FILE" ps "$DEV_SERVICE"
+    if is_running dev "$DEV_SERVICE"; then
+        printf '  Status: %sRunning%s\n' "$GREEN" "$NC"
+        compose dev ps "$DEV_SERVICE"
     else
-        echo -e "  Status: ${RED}Stopped${NC}"
+        printf '  Status: %sStopped%s\n' "$RED" "$NC"
     fi
 
     echo ""
     echo "Production:"
-    if is_running "$PROD_SERVICE" "$COMPOSE_PROD_FILE"; then
-        echo -e "  Status: ${GREEN}Running${NC}"
-        docker-compose -p "$PROJECT_NAME" -f "$COMPOSE_PROD_FILE" ps "$PROD_SERVICE"
+    if is_running prod "$PROD_SERVICE"; then
+        printf '  Status: %sRunning%s\n' "$GREEN" "$NC"
+        compose prod ps "$PROD_SERVICE"
     else
-        echo -e "  Status: ${RED}Stopped${NC}"
+        printf '  Status: %sStopped%s\n' "$RED" "$NC"
     fi
 
+    local filter="label=com.docker.compose.project=$PROJECT_NAME"
     echo ""
     echo "Port Mappings:"
-    docker ps --filter "name=$PROJECT_NAME" --format "table {{.Names}}\t{{.Ports}}" 2>/dev/null || echo "  No containers running"
+    docker ps --filter "$filter" --format "table {{.Names}}\t{{.Ports}}" 2>/dev/null || echo "  No containers running"
 
     echo ""
     echo "Resource Usage:"
-    docker stats --no-stream --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}" $(docker ps -q --filter "name=$PROJECT_NAME") 2>/dev/null || echo "  No containers running"
+    local ids
+    ids=$(docker ps -q --filter "$filter" 2>/dev/null)
+    if [[ -n "$ids" ]]; then
+        # shellcheck disable=SC2086
+        docker stats --no-stream --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}" $ids
+    else
+        echo "  No containers running"
+    fi
     echo ""
 }
 
 cmd_shell() {
-    local service=$DEV_SERVICE
-    local compose_file=$COMPOSE_FILE
+    local mode=dev service=$DEV_SERVICE
 
-    # Check if production is running
-    if is_running "$PROD_SERVICE" "$COMPOSE_PROD_FILE"; then
+    if is_running prod "$PROD_SERVICE"; then
+        mode=prod
         service=$PROD_SERVICE
-        compose_file=$COMPOSE_PROD_FILE
         log_step "Opening shell in production container..."
-    elif is_running "$DEV_SERVICE" "$COMPOSE_FILE"; then
+    elif is_running dev "$DEV_SERVICE"; then
         log_step "Opening shell in development container..."
     else
         log_error "No containers are running!"
-        echo "Start a container first with 'dock dev' or 'dock prod'"
+        echo "Start a container first with './dock dev' or './dock prod'"
         exit 1
     fi
 
-    docker-compose -p "$PROJECT_NAME" -f "$compose_file" exec "$service" /bin/sh
+    compose "$mode" exec "$service" /bin/sh
 }
 
 cmd_logs() {
-    local service=""
-    local compose_file=$COMPOSE_FILE
+    local mode=dev service=${1:-}
 
-    # Check for service argument
-    if [[ -n "$1" ]]; then
-        service="$1"
-    fi
-
-    # Determine which compose file to use
-    if is_running "$PROD_SERVICE" "$COMPOSE_PROD_FILE"; then
-        compose_file=$COMPOSE_PROD_FILE
-        if [[ -z "$service" ]]; then
-            service=$PROD_SERVICE
-        fi
-    elif is_running "$DEV_SERVICE" "$COMPOSE_FILE"; then
-        if [[ -z "$service" ]]; then
-            service=$DEV_SERVICE
-        fi
+    if is_running prod "$PROD_SERVICE"; then
+        mode=prod
+        service=${service:-$PROD_SERVICE}
+    elif is_running dev "$DEV_SERVICE"; then
+        service=${service:-$DEV_SERVICE}
     else
         log_error "No containers are running!"
         exit 1
     fi
 
     log_step "Following logs for $service..."
-    docker-compose -p "$PROJECT_NAME" -f "$compose_file" logs -f "$service"
+    compose "$mode" logs -f "$service"
 }
 
 cmd_help() {
-    echo "GC React Scaffold Docker Helper"
-    echo ""
-    echo "Usage: dock [command] [options]"
-    echo ""
-    echo "Common Commands:"
-    echo "  dev                    Start development with live reload (foreground)"
-    echo "  dev -d                 Start development in background"
-    echo "  dev --clear-cache      Start development with cleared cache"
-    echo "  stop                   Stop all containers"
-    echo "  restart                Restart development environment"
-    echo "  rebuild                Rebuild all containers from scratch (no cache)"
-    echo ""
-    echo "Production Commands:"
-    echo "  prod [--clear-cache]   Start production container"
-    echo ""
-    echo "Utility Commands:"
-    echo "  logs [service]         Follow container logs (defaults to active service)"
-    echo "  shell                  Open shell in running container"
-    echo "  status                 Show container status and resource usage"
-    echo "  clean                  Clean up all Docker resources for THIS PROJECT only"
-    echo "  prune                  SYSTEM-WIDE prune (affects all Docker projects)"
-    echo "  help                   Show this help message"
-    echo ""
-    echo "Examples:"
-    echo "  dock dev               # Start development server"
-    echo "  dock dev -d            # Start development in background"
-    echo "  dock stop              # Stop all containers"
-    echo "  dock restart           # Restart development"
-    echo "  dock rebuild           # Rebuild from scratch"
-    echo "  dock logs              # View logs"
-    echo "  dock shell             # Open shell in container"
-    echo "  dock clean             # Clean up this project only"
-    echo ""
+    cat <<'HELP'
+Docker helper
+
+Usage: ./dock [command] [options]
+
+Common Commands:
+  dev                    Start development with live reload (foreground)
+  dev -d                 Start development in background
+  dev --clear-cache      Rebuild the dev image without cache, then start
+  stop                   Stop all containers
+  restart                Restart development environment
+  rebuild                Rebuild all images from scratch (no cache)
+
+Production Commands:
+  prod                   Build and start the production container
+
+Utility Commands:
+  logs [service]         Follow container logs (defaults to active service)
+  shell                  Open shell in running container
+  status                 Show container status and resource usage
+  clean                  Delete this project's dev containers, images and volumes
+  help                   Show this help message
+
+Examples:
+  ./dock dev             # Start development server
+  ./dock dev -d          # Start development in background
+  ./dock prod            # Build and serve the production image
+  ./dock stop            # Stop all containers
+  ./dock logs            # View logs
+HELP
 }
 
-# Main command dispatcher
 case "${1:-help}" in
     dev)
         shift
@@ -339,13 +314,11 @@ case "${1:-help}" in
         cmd_stop
         ;;
     prod)
-        cmd_prod "$2"
+        shift
+        cmd_prod "$@"
         ;;
     clean)
         cmd_clean
-        ;;
-    prune)
-        cmd_prune
         ;;
     status)
         cmd_status
@@ -366,4 +339,3 @@ case "${1:-help}" in
         exit 1
         ;;
 esac
-

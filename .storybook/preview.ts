@@ -1,14 +1,11 @@
-import type { Preview } from '@storybook/react';
-import { initialize, mswLoader } from 'msw-storybook-addon';
+import type { Preview } from '@storybook/react-vite';
+import { mswLoader } from 'msw-storybook-addon/csf3';
 import { handlers } from '../src/mocks/handlers';
 import '../src/index.css';
 
-// Initialize MSW
-initialize();
-
 const preview: Preview = {
+  tags: ['autodocs'],
   parameters: {
-    actions: { argTypesRegex: '^on[A-Z].*' },
     controls: {
       matchers: {
         color: /(background|color)$/i,
@@ -19,7 +16,7 @@ const preview: Preview = {
       handlers: handlers, // Default handlers for all stories
     },
   },
-  loaders: [mswLoader], // Enable MSW in stories
+  loaders: [mswLoader()], // Enable MSW in stories
 };
 
 export default preview;
