@@ -256,13 +256,13 @@ export const ErrorState: Story = {
 ## Tech Stack
 
 - **Runtime**: Node.js 26 LTS
-- **Framework**: React 18
-- **Build Tool**: Vite 5
+- **Framework**: React 19
+- **Build Tool**: Vite 8
 - **Styling**: Tailwind CSS 3
 - **Language**: TypeScript 5
 - **Unit Testing**: Vitest + React Testing Library
 - **E2E Testing**: Playwright
-- **Component Development**: Storybook 7
+- **Component Development**: Storybook 11
 - **Production Server**: nginx (alpine)
 
 ## Scripts
