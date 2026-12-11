@@ -3,18 +3,17 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: gc-react-dev
     ports:
-      - "${VITE_PORT:-5173}:5173"
+      # The container always listens on 5173; HOST_PORT only moves the host side
+      - "${HOST_PORT:-5173}:5173"
     volumes:
       - .:/app
       - /app/node_modules
     environment:
       - NODE_ENV=development
-      - VITE_PORT=${VITE_PORT:-5173}
     env_file:
-      - .env.development
+      - path: .env.development
+        required: false
     stdin_open: true
     tty: true
     restart: unless-stopped
-

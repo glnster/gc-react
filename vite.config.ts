@@ -7,7 +7,9 @@ export default defineConfig({
   plugins: [react()],
   server: {
     host: '0.0.0.0',
-    port: parseInt(process.env.VITE_PORT || '5173'),
+    // Fixed: matches EXPOSE 5173 and the compose port mapping
+    port: 5173,
+    strictPort: true,
     watch: {
       usePolling: true,
     },

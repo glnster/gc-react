@@ -5,7 +5,7 @@
 1. **Clone the repository**
    ```bash
    git clone <repository-url>
-   cd gc-scaffold
+   cd gc-react
    ```
 
 2. **Start development environment**
@@ -68,10 +68,10 @@ The development environment uses Vite's HMR (Hot Module Replacement):
 
 ### Environment Variables
 
-Development environment variables are configured in `.env.development`:
+Development environment variables are optional. Copy `.env.development.example` to `.env.development` to change them (`./dock dev` does this for you, with a warning, if the file is missing). The real file is git-ignored.
 
 - `NODE_ENV`: Set to `development`
-- `VITE_PORT`: Port for the dev server (default: 5173)
+- `HOST_PORT`: Host port for the dev server (default: 5173). The container itself always listens on 5173.
 - `VITE_API_URL`: API endpoint URL
 
 ### Debugging
@@ -115,7 +115,7 @@ This will:
 
 **Port already in use:**
 - Stop any containers using the port: `./dock stop`
-- Or change the port in `.env.development`
+- Or set a different `HOST_PORT` in `.env.development`
 
 **Changes not reflecting:**
 - Ensure the container is running: `./dock status`
@@ -124,7 +124,7 @@ This will:
 
 **Container won't start:**
 - Check Docker is running: `docker ps`
-- View logs: `docker-compose -f docker-compose.yml logs`
+- View logs: `docker compose -f docker-compose.yml logs`
 - Rebuild: `./dock rebuild`
 
 ## Project Structure

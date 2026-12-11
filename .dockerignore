@@ -23,4 +23,9 @@ storybook-static
 playwright-report
 test-results
 *.log
-
+ssl
+*.pem
+*.key
+*.crt
+.github
+thoughts

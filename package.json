@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Docker-based React + Tailwind CSS scaffold for local dev and production",
+  "engines": {
+    "node": ">=26"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",

@@ -76,6 +76,6 @@ docs/               # Architecture, development, testing guides
 ```
 
 ## Environment Variables
-- `.env.development` - Dev environment (VITE_PORT, VITE_API_URL)
-- `.env.production` - Production (ports, SSL paths)
+- `.env.development` - Dev environment (HOST_PORT, VITE_API_URL); copy from `.env.development.example`, git-ignored
+- `.env.production` - Production (ports, SSL paths); copy from `.env.production.example`, git-ignored. HTTPS is opt-in (certs in `./ssl`)
 - `VITE_DISABLE_MOCKS=true` - Disable MSW mocking

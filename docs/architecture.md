@@ -9,9 +9,9 @@ GC Scaffold is a Docker-based development and production scaffold for React appl
 ### Development Environment
 
 - **Container**: `app-dev` (from `docker-compose.yml`)
-- **Base Image**: `node:20-alpine`
+- **Base Image**: `node:26-alpine` (Node LTS)
 - **Purpose**: Local development with hot module replacement
-- **Port**: 5173 (configurable via `.env.development`)
+- **Port**: container always listens on 5173; change the host port with `HOST_PORT` in `.env.development`
 - **Features**:
   - Live reload via Vite HMR
   - Volume mounting for source code
@@ -26,10 +26,11 @@ GC Scaffold is a Docker-based development and production scaffold for React appl
 - **Base Image**: `nginx:alpine` (final stage)
 - **Ports**: 
   - 80 (HTTP)
-  - 443 (HTTPS/SSL)
+  - 443 (HTTPS/SSL, only serves when certificates are mounted)
 - **Features**:
   - Optimized production build
-  - SSL/HTTPS support
+  - Optional SSL/HTTPS (HTTP-only by default)
+  - `/healthz` health endpoint
   - Security headers
   - Gzip compression
   - Static asset caching
@@ -64,7 +65,7 @@ This approach minimizes the final image size while maintaining all build capabil
 - `node_modules`: Named volume to prevent host/container conflicts
 
 ### Production
-- SSL certificates: Mounted read-only volume for security
+- SSL certificates (optional): `./ssl` mounted read-only at `/etc/nginx/ssl`
 - Static assets: Built into the image (no volumes needed)
 
 ## Network Configuration
